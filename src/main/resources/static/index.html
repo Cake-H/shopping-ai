@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>购物智析数据平台</title>
+    <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<section class="auth-screen" id="authScreen">
+    <div class="auth-card">
+        <div class="auth-brand">
+            <span class="brand-mark">智</span>
+            <div>
+                <h1>购物智析登录</h1>
+                <p>内置管理员账号：管理员，密码：123456</p>
+            </div>
+        </div>
+        <div class="auth-tabs">
+            <button class="auth-tab active" data-auth="loginForm">登录</button>
+            <button class="auth-tab" data-auth="registerForm">注册</button>
+        </div>
+        <form id="loginForm" class="auth-form active">
+            <label>账号</label>
+            <input id="loginUser" value="管理员" autocomplete="username">
+            <label>密码</label>
+            <input id="loginPassword" type="password" value="123456" autocomplete="current-password">
+            <button type="submit">进入系统</button>
+            <p id="loginTip">请先登录，再使用购物和分析功能。</p>
+        </form>
+        <form id="registerForm" class="auth-form">
+            <label>新账号</label>
+            <input id="registerUser" placeholder="例如：运营同学" autocomplete="username">
+            <label>新密码</label>
+            <input id="registerPassword" type="password" placeholder="至少六位" autocomplete="new-password">
+            <button type="submit">创建账号</button>
+            <p id="registerTip">注册后会自动切换到登录表单。</p>
+        </form>
+    </div>
+</section>
+
+<div class="app-shell" id="appShell">
+<aside class="sidebar">
+    <div class="brand">
+        <span class="brand-mark">智</span>
+        <div>
+            <strong>购物智析</strong>
+            <small>高级编程实践</small>
+        </div>
+    </div>
+    <nav>
+        <button class="nav active" data-view="dashboard">仪表盘</button>
+        <button class="nav" data-view="shop">电商购物</button>
+        <button class="nav" data-view="products">商品管理</button>
+        <button class="nav" data-view="query">自然语言查询</button>
+        <button class="nav" data-view="report">智能报告</button>
+    </nav>
+    <div class="user-panel">
+        <span>当前用户</span>
+        <strong id="currentUser">未登录</strong>
+        <small id="currentRole">等待进入系统</small>
+        <button id="logoutBtn">退出登录</button>
+    </div>
+</aside>
+
+<main>
+    <header class="topbar">
+        <div>
+            <h1>购物行为智能分析系统</h1>
+            <p>数据自动入库 · 多维统计 · 自然语言查询 · 智能经营建议</p>
+        </div>
+        <a class="ghost" href="/h2-console" target="_blank">数据库控制台</a>
+    </header>
+
+    <section id="dashboard" class="view active">
+        <div class="metrics">
+            <article><span>记录数</span><strong id="mRecords">-</strong></article>
+            <article><span>客户数</span><strong id="mCustomers">-</strong></article>
+            <article><span>销售额</span><strong id="mRevenue">-</strong></article>
+            <article><span>平均评分</span><strong id="mRating">-</strong></article>
+        </div>
+        <div class="grid two">
+            <section class="panel">
+                <div class="panel-head"><h2>品类销售额</h2><span>品类</span></div>
+                <div id="categoryChart" class="bars"></div>
+            </section>
+            <section class="panel">
+                <div class="panel-head"><h2>季节销售额</h2><span>季节</span></div>
+                <div id="seasonChart" class="bars"></div>
+            </section>
+            <section class="panel">
+                <div class="panel-head"><h2>支付方式</h2><span>支付</span></div>
+                <div id="paymentChart" class="bars"></div>
+            </section>
+            <section class="panel">
+                <div class="panel-head"><h2>性别贡献</h2><span>性别</span></div>
+                <div id="genderChart" class="bars"></div>
+            </section>
+        </div>
+    </section>
+
+    <section id="shop" class="view">
+        <div class="grid two">
+            <section class="panel">
+                <div class="panel-head"><h2>精选商品</h2><span>购物</span></div>
+                <div id="shopItems" class="shop-list"></div>
+            </section>
+            <section class="panel">
+                <div class="panel-head"><h2>购物车</h2><span>结算</span></div>
+                <div id="cartList" class="cart-list"></div>
+                <button id="checkoutBtn">生成模拟订单</button>
+                <p id="orderMsg"></p>
+            </section>
+        </div>
+    </section>
+
+    <section id="products" class="view">
+        <section class="panel">
+            <div class="panel-head"><h2>商品管理</h2><span>维护</span></div>
+            <form id="productForm" class="product-form">
+                <input id="itemName" placeholder="商品名" required>
+                <input id="category" placeholder="品类" value="服装" required>
+                <input id="size" placeholder="尺码" value="中码" required>
+                <input id="color" placeholder="颜色" value="黑色" required>
+                <button>新增商品</button>
+            </form>
+            <div class="table-wrap">
+                <table>
+                    <thead><tr><th>编号</th><th>商品</th><th>品类</th><th>尺码</th><th>颜色</th><th>销量</th><th>销售额</th><th>操作</th></tr></thead>
+                    <tbody id="productRows"></tbody>
+                </table>
+            </div>
+        </section>
+    </section>
+
+    <section id="query" class="view">
+        <section class="panel">
+            <div class="panel-head"><h2>自然语言数据查询</h2><span>智能查询</span></div>
+            <div class="query-box">
+                <input id="question" value="按品类统计销售额和平均评分">
+                <button id="askBtn">生成查询并执行</button>
+            </div>
+            <pre id="sqlBox"></pre>
+            <div class="table-wrap">
+                <table id="queryTable"></table>
+            </div>
+        </section>
+    </section>
+
+    <section id="report" class="view">
+        <section class="panel report">
+            <div class="panel-head"><h2>智能分析报告</h2><span>分析</span></div>
+            <div class="report-actions">
+                <button id="reportBtn">生成智能报告</button>
+                <button id="explainBtn">查看调用教学</button>
+            </div>
+            <div class="plain-guide">
+                <strong>这页怎么用</strong>
+                <p>点击生成后，系统会先读数据，再生成查询结果，最后让智能分析模块把数字翻译成容易理解的经营建议。</p>
+            </div>
+            <div class="model-lab">
+                <div>
+                    <strong>本地模型查数据库</strong>
+                    <p id="localModelStatus">正在检查本地模型状态</p>
+                </div>
+                <div class="model-chat">
+                    <input id="localModelQuestion" value="什么商品卖得最好">
+                    <button id="localModelBtn">查库并分析</button>
+                </div>
+                <pre id="localModelAnswer">等待提问</pre>
+                <div class="table-wrap">
+                    <table id="localEvidenceTable"></table>
+                </div>
+            </div>
+            <article id="reportBody"></article>
+        </section>
+    </section>
+</main>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>

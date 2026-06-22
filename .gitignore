@@ -1,0 +1,22 @@
+# IntelliJ IDEA and macOS
+.idea/
+*.iml
+.DS_Store
+
+# Build output and runtime files
+target/
+*.log
+*.pid
+*.db
+*.mv.db
+
+# Maven wrapper download cache
+.mvn/wrapper/apache-maven-*/
+.mvn/wrapper/*-bin.zip
+
+# Bundled local model runtime (download/install Ollama separately)
+tools/ollama/
+
+# Generated report previews
+report-render/
+
