@@ -1,5 +1,7 @@
 package com.course.shoppingai.service;
 
+import com.course.shoppingai.entity.SysUser;
+import com.course.shoppingai.mapper.UserMapper;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVRecord;
@@ -8,6 +10,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
 import java.io.InputStreamReader;
@@ -80,24 +84,31 @@ public class DataInitializer implements CommandLineRunner {
             Map.entry("Wisconsin", "威斯康星州"), Map.entry("Wyoming", "怀俄明州")
     );
     private final JdbcTemplate jdbcTemplate;
+    private final UserMapper userMapper;
+    private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
 
-    public DataInitializer(JdbcTemplate jdbcTemplate) {
+    public DataInitializer(JdbcTemplate jdbcTemplate, UserMapper userMapper) {
         this.jdbcTemplate = jdbcTemplate;
+        this.userMapper = userMapper;
     }
 
     @Override
     public void run(String... args) throws Exception {
-        createTables();
-        importCsv();
+        createTablesIfAbsent();
+        migrateProductColumns();
+        migrateExtendedSchema();
+        if (isDataLoaded()) {
+            log.info("数据库已有购物数据，跳过 CSV 导入（持久化模式，不覆盖现有数据）。");
+        } else {
+            importCsv();
+        }
+        seedUsersIfAbsent();
     }
 
-    private void createTables() {
-        jdbcTemplate.execute("drop table if exists purchases");
-        jdbcTemplate.execute("drop table if exists products");
-        jdbcTemplate.execute("drop table if exists customers");
-
+    private void createTablesIfAbsent() {
+        // 幂等建表：表已存在则跳过，绝不 drop，保证 MySQL 持久化数据不丢失。
         jdbcTemplate.execute("""
-                create table customers (
+                create table if not exists customers (
                     customer_id int primary key,
                     age int not null,
                     gender varchar(20) not null,
@@ -106,17 +117,20 @@ public class DataInitializer implements CommandLineRunner {
                 )
                 """);
         jdbcTemplate.execute("""
-                create table products (
+                create table if not exists products (
                     product_id int auto_increment primary key,
                     item_name varchar(80) not null,
                     category varchar(40) not null,
                     size varchar(20) not null,
                     color varchar(40) not null,
+                    price decimal(10,2) not null default 59.00,
+                    stock int not null default 100,
+                    description varchar(500) default '',
                     unique(item_name, category, size, color)
                 )
                 """);
         jdbcTemplate.execute("""
-                create table purchases (
+                create table if not exists purchases (
                     purchase_id int auto_increment primary key,
                     customer_id int not null,
                     product_id int not null,
@@ -133,6 +147,124 @@ public class DataInitializer implements CommandLineRunner {
                     foreign key (product_id) references products(product_id)
                 )
                 """);
+        jdbcTemplate.execute("""
+                create table if not exists orders (
+                    order_id bigint auto_increment primary key,
+                    order_no varchar(32) not null unique,
+                    customer_id int not null,
+                    total_amount decimal(12,2) not null,
+                    status varchar(20) not null default '已下单',
+                    created_at datetime not null default current_timestamp,
+                    foreign key (customer_id) references customers(customer_id)
+                )
+                """);
+        jdbcTemplate.execute("""
+                create table if not exists order_items (
+                    item_id bigint auto_increment primary key,
+                    order_id bigint not null,
+                    product_id int not null,
+                    quantity int not null default 1,
+                    unit_price decimal(10,2) not null,
+                    foreign key (order_id) references orders(order_id),
+                    foreign key (product_id) references products(product_id)
+                )
+                """);
+        jdbcTemplate.execute("""
+                create table if not exists sys_users (
+                    user_id bigint auto_increment primary key,
+                    username varchar(50) not null unique,
+                    password varchar(100) not null,
+                    role varchar(20) not null default 'USER',
+                    nickname varchar(50) default '',
+                    customer_id int default null,
+                    status tinyint not null default 1,
+                    created_at datetime not null default current_timestamp
+                )
+                """);
+    }
+
+    private void migrateProductColumns() {
+        try {
+            jdbcTemplate.execute("alter table products add column price decimal(10,2) not null default 59.00");
+        } catch (Exception ignored) { /* 列已存在 */ }
+        try {
+            jdbcTemplate.execute("alter table products add column stock int not null default 100");
+        } catch (Exception ignored) { }
+    try {
+      jdbcTemplate.execute("alter table products add column description varchar(500) default ''");
+    } catch (Exception ignored) { }
+    try {
+      jdbcTemplate.update("""
+              update products p set price = (
+                select round(coalesce(avg(o.amount), 59.0), 2)
+                from purchases o where o.product_id = p.product_id
+              ) where price is null or price = 0
+              """);
+    } catch (Exception ignored) { }
+  }
+
+    private void migrateExtendedSchema() {
+        jdbcTemplate.execute("""
+                create table if not exists product_images (
+                    image_id bigint auto_increment primary key,
+                    product_id int not null,
+                    file_name varchar(120) not null,
+                    file_path varchar(255) not null,
+                    is_cover tinyint not null default 1,
+                    sort_order int not null default 0,
+                    created_at datetime not null default current_timestamp,
+                    key idx_product_images_product (product_id)
+                )
+                """);
+        try {
+            jdbcTemplate.execute("alter table orders add column carrier varchar(60) default null");
+        } catch (Exception ignored) { }
+        try {
+            jdbcTemplate.execute("alter table orders add column tracking_no varchar(80) default null");
+        } catch (Exception ignored) { }
+        try {
+            jdbcTemplate.execute("alter table orders add column ship_note varchar(255) default null");
+        } catch (Exception ignored) { }
+        try {
+            jdbcTemplate.execute("alter table orders add column shipped_at datetime default null");
+        } catch (Exception ignored) { }
+    }
+
+    private void seedUsersIfAbsent() {
+        if (userMapper.countUsers() > 0) {
+            return;
+        }
+        Integer customerId = null;
+        try {
+            customerId = jdbcTemplate.queryForObject(
+                    "select customer_id from customers order by customer_id limit 1", Integer.class);
+        } catch (Exception ignored) {
+            log.warn("客户表为空，默认用户暂不关联 customer_id");
+        }
+
+        SysUser admin = new SysUser();
+        admin.setUsername("admin");
+        admin.setPassword(passwordEncoder.encode("123456"));
+        admin.setRole("ADMIN");
+        admin.setNickname("系统管理员");
+        admin.setCustomerId(customerId);
+        admin.setStatus(1);
+        userMapper.insert(admin);
+
+        SysUser demo = new SysUser();
+        demo.setUsername("demo");
+        demo.setPassword(passwordEncoder.encode("123456"));
+        demo.setRole("USER");
+        demo.setNickname("演示用户");
+        demo.setCustomerId(customerId);
+        demo.setStatus(1);
+        userMapper.insert(demo);
+        log.info("已初始化默认账号：admin/123456（管理员）、demo/123456（普通用户）");
+    }
+
+    private boolean isDataLoaded() {
+        Integer count = jdbcTemplate.queryForObject("select count(*) from purchases", Integer.class);
+        return count != null && count > 0;
     }
 
     private void importCsv() throws Exception {
@@ -161,13 +293,15 @@ public class DataInitializer implements CommandLineRunner {
                 Integer productId = productCache.get(productKey);
                 if (productId == null) {
                     jdbcTemplate.update("""
-                                    insert into products(item_name, category, size, color)
-                                    values(?, ?, ?, ?)
+                                    insert into products(item_name, category, size, color, price, stock)
+                                    values(?, ?, ?, ?, ?, ?)
                                     """,
                             itemName,
                             category,
                             size,
-                            color);
+                            color,
+                            Double.parseDouble(record.get("Purchase Amount (USD)")),
+                            100);
                     productId = jdbcTemplate.queryForObject("select product_id from products where item_name=? and category=? and size=? and color=?",
                             Integer.class,
                             itemName,

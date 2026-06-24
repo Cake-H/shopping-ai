@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.course.shoppingai.mapper.UserMapper">
+
+    <resultMap id="SysUserMap" type="com.course.shoppingai.entity.SysUser">
+        <id property="userId" column="user_id"/>
+        <result property="username" column="username"/>
+        <result property="password" column="password"/>
+        <result property="role" column="role"/>
+        <result property="nickname" column="nickname"/>
+        <result property="customerId" column="customer_id"/>
+        <result property="status" column="status"/>
+        <result property="createdAt" column="created_at"/>
+    </resultMap>
+
+    <select id="findByUsername" resultMap="SysUserMap">
+        SELECT user_id, username, password, role, nickname, customer_id, status, created_at
+        FROM sys_users
+        WHERE username = #{username} AND status = 1
+        LIMIT 1
+    </select>
+
+    <select id="countUsers" resultType="int">
+        SELECT COUNT(*) FROM sys_users
+    </select>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="userId">
+        INSERT INTO sys_users(username, password, role, nickname, customer_id, status)
+        VALUES(#{username}, #{password}, #{role}, #{nickname}, #{customerId}, #{status})
+    </insert>
+</mapper>

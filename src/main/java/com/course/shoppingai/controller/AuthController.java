@@ -1,54 +1,55 @@
 package com.course.shoppingai.controller;
 
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
-
-import java.util.LinkedHashMap;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import com.course.shoppingai.common.Result;
+import com.course.shoppingai.dto.LoginRequest;
+import com.course.shoppingai.dto.LoginResponse;
+import com.course.shoppingai.dto.RegisterRequest;
+import com.course.shoppingai.entity.SysUser;
+import com.course.shoppingai.security.AuthService;
+import com.course.shoppingai.security.UserContext;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping("/api/auth")
 public class AuthController {
-    private final Map<String, String> users = new ConcurrentHashMap<>();
+    private static final Logger log = LoggerFactory.getLogger(AuthController.class);
 
-    public AuthController() {
-        users.put("管理员", "123456");
+    private final AuthService authService;
+
+    public AuthController(AuthService authService) {
+        this.authService = authService;
     }
 
     @PostMapping("/login")
-    public Map<String, Object> login(@RequestBody Map<String, String> payload) {
-        String username = payload.getOrDefault("username", "").trim();
-        String password = payload.getOrDefault("password", "");
-        if (!users.containsKey(username) || !users.get(username).equals(password)) {
-            return response(false, username, "", "账号或密码不正确，请重新输入。");
-        }
-        String role = "管理员".equals(username) ? "管理员" : "分析员";
-        return response(true, username, role, "登录成功，演示系统已进入" + role + "角色。");
+    public Result<LoginResponse> login(@Valid @RequestBody LoginRequest request) {
+        log.info("调用 AuthService.login，用户登录，username={}", request.username());
+        return Result.ok("登录成功", authService.login(request));
     }
 
     @PostMapping("/register")
-    public Map<String, Object> register(@RequestBody Map<String, String> payload) {
-        String username = payload.getOrDefault("username", "").trim();
-        String password = payload.getOrDefault("password", "");
-        if (username.isBlank() || password.length() < 6) {
-            return response(false, username, "", "账号不能为空，密码至少六位。");
-        }
-        if (users.containsKey(username)) {
-            return response(false, username, "", "账号已存在，请换一个名称。");
-        }
-        users.put(username, password);
-        return response(true, username, "分析员", "注册成功，请使用新账号登录。");
+    public Result<LoginResponse> register(@Valid @RequestBody RegisterRequest request) {
+        log.info("调用 AuthService.register，用户注册，username={}", request.username());
+        return Result.ok("注册成功", authService.register(request));
     }
 
-    private Map<String, Object> response(boolean success, String username, String role, String message) {
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("success", success);
-        result.put("username", username);
-        result.put("role", role);
-        result.put("message", message);
-        return result;
+    @GetMapping("/me")
+    public Result<LoginResponse> me() {
+        SysUser user = UserContext.get();
+        log.info("调用 AuthService.currentUser，获取当前登录用户，username={}", user.getUsername());
+        return Result.ok(authService.currentUser(user));
+    }
+
+    @PostMapping("/logout")
+    public Result<Void> logout(HttpServletRequest request) {
+        log.info("调用 AuthService.logout，用户退出登录");
+        String token = request.getHeader("Authorization");
+        if (token != null && token.startsWith("Bearer ")) {
+            authService.logout(token.substring(7));
+        }
+        return Result.ok("已退出登录", null);
     }
 }

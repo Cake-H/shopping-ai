@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.course.shoppingai.mapper.OrderMapper">
+
+    <insert id="insertOrder">
+        INSERT INTO orders(order_no, customer_id, total_amount, status)
+        VALUES(#{orderNo}, #{customerId}, #{totalAmount}, '已下单')
+    </insert>
+
+    <select id="lastInsertId" resultType="long">
+        SELECT LAST_INSERT_ID()
+    </select>
+
+    <insert id="insertOrderItem">
+        INSERT INTO order_items(order_id, product_id, quantity, unit_price)
+        VALUES(#{orderId}, #{productId}, #{quantity}, #{unitPrice})
+    </insert>
+
+    <select id="listOrders" resultType="map">
+        SELECT o.order_id, o.order_no, c.location AS customer_name, o.total_amount, o.status,
+               o.created_at, o.carrier, o.tracking_no, o.ship_note, o.shipped_at,
+               COUNT(oi.item_id) AS item_count
+        FROM orders o
+        JOIN customers c ON o.customer_id = c.customer_id
+        LEFT JOIN order_items oi ON o.order_id = oi.order_id
+        <where>
+            <if test="customerId != null">
+                o.customer_id = #{customerId}
+            </if>
+        </where>
+        GROUP BY o.order_id, o.order_no, c.location, o.total_amount, o.status, o.created_at,
+                 o.carrier, o.tracking_no, o.ship_note, o.shipped_at
+        ORDER BY o.created_at DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countOrders" resultType="long">
+        SELECT COUNT(*) FROM orders o
+        <where>
+            <if test="customerId != null">
+                o.customer_id = #{customerId}
+            </if>
+        </where>
+    </select>
+
+    <select id="findOrderById" resultType="map">
+        SELECT o.order_id, o.order_no, o.customer_id, c.location AS customer_name,
+               o.total_amount, o.status, o.created_at,
+               o.carrier, o.tracking_no, o.ship_note, o.shipped_at
+        FROM orders o
+        JOIN customers c ON o.customer_id = c.customer_id
+        WHERE o.order_id = #{orderId}
+    </select>
+
+    <update id="updateShipInfo">
+        UPDATE orders
+        SET status = #{status},
+            carrier = #{carrier},
+            tracking_no = #{trackingNo},
+            ship_note = #{shipNote},
+            shipped_at = NOW()
+        WHERE order_id = #{orderId}
+    </update>
+
+    <select id="findOrderItems" resultType="map">
+        SELECT oi.item_id, oi.product_id, p.item_name, p.category, oi.quantity, oi.unit_price,
+               (oi.quantity * oi.unit_price) AS subtotal
+        FROM order_items oi
+        JOIN products p ON oi.product_id = p.product_id
+        WHERE oi.order_id = #{orderId}
+    </select>
+
+    <select id="randomCustomerId" resultType="int">
+        SELECT customer_id FROM customers ORDER BY RAND() LIMIT 1
+    </select>
+
+    <select id="customerExists" resultType="int">
+        SELECT COUNT(*) FROM customers WHERE customer_id = #{customerId}
+    </select>
+
+    <select id="customerLocation" resultType="string">
+        SELECT location FROM customers WHERE customer_id = #{customerId}
+    </select>
+</mapper>

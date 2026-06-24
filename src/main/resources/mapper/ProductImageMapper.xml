@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.course.shoppingai.mapper.ProductImageMapper">
+
+    <resultMap id="ProductImageMap" type="com.course.shoppingai.entity.ProductImage">
+        <id property="imageId" column="image_id"/>
+        <result property="productId" column="product_id"/>
+        <result property="fileName" column="file_name"/>
+        <result property="filePath" column="file_path"/>
+        <result property="isCover" column="is_cover"/>
+        <result property="sortOrder" column="sort_order"/>
+        <result property="createdAt" column="created_at"/>
+    </resultMap>
+
+    <select id="findCoverByProductId" resultMap="ProductImageMap">
+        SELECT image_id, product_id, file_name, file_path, is_cover, sort_order, created_at
+        FROM product_images
+        WHERE product_id = #{productId} AND is_cover = 1
+        ORDER BY image_id DESC
+        LIMIT 1
+    </select>
+
+    <delete id="deleteCoverByProductId">
+        DELETE FROM product_images WHERE product_id = #{productId} AND is_cover = 1
+    </delete>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="imageId">
+        INSERT INTO product_images(product_id, file_name, file_path, is_cover, sort_order)
+        VALUES(#{productId}, #{fileName}, #{filePath}, #{isCover}, #{sortOrder})
+    </insert>
+</mapper>

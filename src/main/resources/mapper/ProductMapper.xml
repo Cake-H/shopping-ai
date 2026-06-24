@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.course.shoppingai.mapper.ProductMapper">
+
+    <resultMap id="ProductMap" type="com.course.shoppingai.entity.Product">
+        <id property="productId" column="product_id"/>
+        <result property="itemName" column="item_name"/>
+        <result property="category" column="category"/>
+        <result property="size" column="size"/>
+        <result property="color" column="color"/>
+        <result property="price" column="price"/>
+        <result property="stock" column="stock"/>
+        <result property="description" column="description"/>
+        <result property="sales" column="sales"/>
+        <result property="revenue" column="revenue"/>
+        <result property="coverUrl" column="cover_url"/>
+    </resultMap>
+
+    <sql id="productFilter">
+        <where>
+            <if test="keyword != null and keyword != ''">
+                AND p.item_name LIKE CONCAT('%', #{keyword}, '%')
+            </if>
+            <if test="category != null and category != ''">
+                AND p.category = #{category}
+            </if>
+        </where>
+    </sql>
+
+    <select id="countProducts" resultType="long">
+        SELECT COUNT(*) FROM products p
+        <include refid="productFilter"/>
+    </select>
+
+    <select id="listCategories" resultType="string">
+        SELECT DISTINCT category FROM products ORDER BY category
+    </select>
+
+    <select id="listWithStatsPage" resultMap="ProductMap">
+        SELECT p.product_id, p.item_name, p.category, p.size, p.color,
+               p.price, p.stock, p.description,
+               COUNT(o.purchase_id) AS sales,
+               COALESCE(ROUND(SUM(o.amount), 2), 0) AS revenue,
+               img.file_path AS cover_url
+        FROM products p
+        LEFT JOIN purchases o ON p.product_id = o.product_id
+        LEFT JOIN product_images img ON p.product_id = img.product_id AND img.is_cover = 1
+        <include refid="productFilter"/>
+        GROUP BY p.product_id, p.item_name, p.category, p.size, p.color,
+                 p.price, p.stock, p.description, img.file_path
+        <choose>
+            <when test="sort == 'revenue'">
+                ORDER BY revenue DESC, p.product_id DESC
+            </when>
+            <otherwise>
+                ORDER BY p.product_id DESC
+            </otherwise>
+        </choose>
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="findById" resultMap="ProductMap">
+        SELECT p.product_id, p.item_name, p.category, p.size, p.color,
+               p.price, p.stock, p.description,
+               COUNT(o.purchase_id) AS sales,
+               COALESCE(ROUND(SUM(o.amount), 2), 0) AS revenue,
+               img.file_path AS cover_url
+        FROM products p
+        LEFT JOIN purchases o ON p.product_id = o.product_id
+        LEFT JOIN product_images img ON p.product_id = img.product_id AND img.is_cover = 1
+        WHERE p.product_id = #{productId}
+        GROUP BY p.product_id, p.item_name, p.category, p.size, p.color,
+                 p.price, p.stock, p.description, img.file_path
+    </select>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="productId">
+        INSERT INTO products(item_name, category, size, color, price, stock, description)
+        VALUES(#{itemName}, #{category}, #{size}, #{color}, #{price}, #{stock}, #{description})
+    </insert>
+
+    <update id="update">
+        UPDATE products
+        SET item_name = #{itemName},
+            category = #{category},
+            size = #{size},
+            color = #{color},
+            price = #{price},
+            stock = #{stock},
+            description = #{description}
+        WHERE product_id = #{productId}
+    </update>
+
+    <delete id="deleteById">
+        DELETE FROM products WHERE product_id = #{productId}
+    </delete>
+
+    <select id="countPurchasesByProduct" resultType="int">
+        SELECT COUNT(*) FROM purchases WHERE product_id = #{productId}
+    </select>
+
+    <select id="findProductId" resultType="java.lang.Integer">
+        SELECT product_id FROM products
+        WHERE item_name = #{itemName}
+        <if test="category != null and category != ''">
+            AND category = #{category}
+        </if>
+        <if test="color != null and color != ''">
+            AND color = #{color}
+        </if>
+        <if test="size != null and size != ''">
+            AND size = #{size}
+        </if>
+        LIMIT 1
+    </select>
+
+    <update id="decreaseStock">
+        UPDATE products SET stock = stock - #{quantity}
+        WHERE product_id = #{productId} AND stock >= #{quantity}
+    </update>
+
+    <select id="avgPurchasePrice" resultType="java.lang.Double">
+        SELECT ROUND(COALESCE(AVG(amount), 0), 2)
+        FROM purchases WHERE product_id = #{productId}
+    </select>
+</mapper>

@@ -8,6 +8,7 @@ public record ReportResponse(
         String generatedBy,
         String summary,
         List<String> insights,
+        List<ReportSection> sections,
         List<String> recommendations,
         String modelStatus,
         List<String> callSteps,

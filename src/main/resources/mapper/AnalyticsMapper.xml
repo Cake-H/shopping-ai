@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.course.shoppingai.mapper.AnalyticsMapper">
+
+    <select id="overview" resultType="map">
+        SELECT COUNT(*) AS records,
+               COUNT(DISTINCT c.customer_id) AS customers,
+               COUNT(DISTINCT p.product_id) AS products,
+               ROUND(SUM(o.amount), 2) AS revenue,
+               ROUND(AVG(o.review_rating), 2) AS avg_rating
+        FROM purchases o
+        JOIN customers c ON o.customer_id = c.customer_id
+        JOIN products p ON o.product_id = p.product_id
+    </select>
+
+    <select id="topCategory" resultType="map">
+        SELECT p.category AS name, ROUND(SUM(o.amount), 2) AS revenue
+        FROM purchases o
+        JOIN products p ON o.product_id = p.product_id
+        GROUP BY p.category
+        ORDER BY revenue DESC
+        LIMIT 1
+    </select>
+
+    <select id="topLocation" resultType="map">
+        SELECT c.location AS name, ROUND(SUM(o.amount), 2) AS revenue
+        FROM purchases o
+        JOIN customers c ON o.customer_id = c.customer_id
+        GROUP BY c.location
+        ORDER BY revenue DESC
+        LIMIT 1
+    </select>
+
+    <select id="categoryRevenue" resultType="map">
+        SELECT p.category AS label, COUNT(*) AS orders,
+               ROUND(SUM(o.amount), 2) AS metric_value,
+               ROUND(AVG(o.review_rating), 2) AS rating
+        FROM purchases o
+        JOIN products p ON o.product_id = p.product_id
+        GROUP BY p.category
+        ORDER BY metric_value DESC
+    </select>
+
+    <select id="seasonRevenue" resultType="map">
+        SELECT o.season AS label, COUNT(*) AS orders,
+               ROUND(SUM(o.amount), 2) AS metric_value
+        FROM purchases o
+        GROUP BY o.season
+        ORDER BY metric_value DESC
+    </select>
+
+    <select id="paymentMethod" resultType="map">
+        SELECT o.payment_method AS label, COUNT(*) AS orders,
+               ROUND(SUM(o.amount), 2) AS metric_value
+        FROM purchases o
+        GROUP BY o.payment_method
+        ORDER BY orders DESC
+    </select>
+
+    <select id="genderRevenue" resultType="map">
+        SELECT c.gender AS label, COUNT(*) AS orders,
+               ROUND(SUM(o.amount), 2) AS metric_value,
+               ROUND(AVG(o.amount), 2) AS avg_order
+        FROM purchases o
+        JOIN customers c ON o.customer_id = c.customer_id
+        GROUP BY c.gender
+        ORDER BY metric_value DESC
+    </select>
+</mapper>

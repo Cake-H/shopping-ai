@@ -1,9 +1,11 @@
 package com.course.shoppingai.service;
 
 import com.course.shoppingai.model.QueryResponse;
-import com.course.shoppingai.repository.ShoppingRepository;
+import com.course.shoppingai.mapper.QueryMapper;
 import dev.langchain4j.model.chat.ChatModel;
-import dev.langchain4j.model.openai.OpenAiChatModel;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -12,75 +14,120 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
 
+/**
+ * 任务四：Text2SQL 智能查询。
+ * <p>
+ * 默认通过 Langchain4j ChatModel(DeepSeek) + 提示词工程生成 SQL；
+ * 当未配置 API Key 或模型调用失败时，自动降级为本地规则模板，保证可用。
+ * 所有生成的 SQL 都会经过 {@link #validateSelect} 安全校验后才执行。
+ */
 @Service
 public class Text2SqlService {
-    private static final Pattern UNSAFE = Pattern.compile("\\b(insert|update|delete|drop|alter|truncate|merge|create|grant|revoke)\\b", Pattern.CASE_INSENSITIVE);
-    private final ShoppingRepository repository;
+    private static final Logger log = LoggerFactory.getLogger(Text2SqlService.class);
+    private static final Pattern UNSAFE = Pattern.compile(
+            "\\b(insert|update|delete|drop|alter|truncate|merge|create|grant|revoke|call|exec)\\b",
+            Pattern.CASE_INSENSITIVE);
 
-    public Text2SqlService(ShoppingRepository repository) {
-        this.repository = repository;
+    private final QueryMapper queryMapper;
+    private final ObjectProvider<ChatModel> chatModelProvider;
+
+    public Text2SqlService(QueryMapper queryMapper, ObjectProvider<ChatModel> chatModelProvider) {
+        this.queryMapper = queryMapper;
+        this.chatModelProvider = chatModelProvider;
     }
 
     public QueryResponse ask(String question) {
-        String source = "规则模板";
+        String safeQuestion = question == null || question.isBlank() ? "按品类统计销售额" : question;
         String sql = null;
-        String apiKey = System.getenv("OPENAI_API_KEY");
-        String useRemoteText2Sql = System.getenv("USE_REMOTE_TEXT2SQL");
-        if ("true".equalsIgnoreCase(useRemoteText2Sql) && apiKey != null && !apiKey.isBlank()) {
+        String source = "规则模板";
+
+        ChatModel chatModel = chatModelProvider.getIfAvailable();
+        if (chatModel != null) {
             try {
-                sql = askLlm(question, apiKey);
-                source = "大模型生成";
+                sql = askLlm(chatModel, safeQuestion);
+                source = "DeepSeek 大模型生成";
             } catch (Exception ex) {
+                log.warn("大模型生成 SQL 失败，降级为规则模板：{}", ex.getMessage());
                 sql = null;
                 source = "规则模板（大模型调用失败后兜底）";
             }
+        } else {
+            source = "规则模板（未配置 DeepSeek API Key）";
         }
+
         if (sql == null || sql.isBlank()) {
-            sql = fallbackSql(question);
+            sql = fallbackSql(safeQuestion);
+        }
+        String qLower = safeQuestion.toLowerCase(Locale.ROOT);
+        if (isProductQuestion(qLower) && isWorstQuestion(qLower)) {
+            sql = bottomProductsSql(extractLimit(safeQuestion, 10));
         }
         validateSelect(sql);
-        List<Map<String, Object>> rows = repository.query(sql);
+
+        List<Map<String, Object>> rows = queryMapper.executeSelect(sql);
         List<String> columns = rows.isEmpty() ? List.of() : new ArrayList<>(rows.getFirst().keySet());
-        String explanation = rows.isEmpty()
-                ? "查询执行成功，但没有返回数据。"
-                : "已根据自然语言问题生成只读查询，并返回 " + rows.size() + " 行结果。";
-        return new QueryResponse(question, sql, source, columns, rows, explanation);
+        String explanation = buildExplanation(safeQuestion, rows.size());
+        return new QueryResponse(safeQuestion, sql, source, columns, rows, explanation);
     }
 
-    private String askLlm(String question, String apiKey) {
-        ChatModel model = OpenAiChatModel.builder()
-                .apiKey(apiKey)
-                .modelName(System.getenv().getOrDefault("OPENAI_MODEL", "gpt-4o-mini"))
-                .build();
+    /**
+     * 基于提示词工程调用大模型生成 SQL：给定 schema、连接键、约束与 few-shot 示例。
+     */
+    private String askLlm(ChatModel chatModel, String question) {
         String prompt = """
-                You are a Text2SQL engine for an H2 database. Return only one SELECT statement.
-                Never modify data. Never use markdown fences.
+                你是一个 Text2SQL 引擎，目标数据库为 MySQL。只返回一条 SELECT 语句，不要任何解释、不要 markdown 代码块。
+                严禁修改数据（不得出现 insert/update/delete/drop 等）。查询末尾不要加分号。列别名用中文。
 
-                Schema:
+                数据库表结构：
                 customers(customer_id, age, gender, location, subscription_status)
-                products(product_id, item_name, category, size, color)
+                products(product_id, item_name, category, size, color, price, stock, description)
                 purchases(purchase_id, customer_id, product_id, amount, season, review_rating,
                           shipping_type, discount_applied, promo_code_used, previous_purchases,
                           payment_method, frequency_of_purchases)
+                orders(order_id, order_no, customer_id, total_amount, status, created_at)
+                order_items(item_id, order_id, product_id, quantity, unit_price)
 
-                Join keys:
+                连接键：
                 purchases.customer_id = customers.customer_id
                 purchases.product_id = products.product_id
 
-                Question: %s
+                规则：
+                1) 金额单位是美元，字段 amount 即购买金额；评分字段是 review_rating。
+                2) 统计时用 round() 保留 2 位小数，count(*) 统计订单数。
+                3) "最好/最高/最多"用 desc，"最差/最低/最少"用 asc，通常配合 limit 取若干名。
+                4) 列别名给出中文名，例如 as `品类`、as `销售额`（使用反引号包裹中文别名）。
+                5) 涉及商品售价时优先用 products.price；历史成交分析用 purchases.amount 汇总。
+                6) 需要多表时务必写清 join 条件，避免笛卡尔积。
+                7) 问商品「销售额最低/最少/滞销」时，必须从 products LEFT JOIN purchases，销售额用 coalesce(round(sum(o.amount),2),0)，无购买记录的商品计为 0，再按销售额 asc 排序。
+                8) 按商品维度统计或列出商品时，SELECT 中必须包含 p.product_id as `商品ID`，便于前端跳转商品详情。
+
+                示例：
+                问题：什么商品卖得最好
+                SQL：select p.product_id as `商品ID`, p.category as `品类`, p.item_name as `商品`, p.color as `颜色`, p.size as `尺码`, count(o.purchase_id) as `订单数`, round(sum(o.amount), 2) as `销售额`, round(avg(o.review_rating), 2) as `平均评分` from purchases o join products p on o.product_id = p.product_id group by p.product_id, p.item_name, p.category, p.size, p.color order by `销售额` desc limit 10
+
+                示例：
+                问题：按品类统计销售额和平均评分，按销售额从高到低
+                SQL：select p.category as `品类`, count(*) as `订单数`, round(sum(o.amount), 2) as `销售额`, round(avg(o.review_rating), 2) as `平均评分` from purchases o join products p on o.product_id = p.product_id group by p.category order by `销售额` desc
+
+                问题：哪个季节销售额最高
+                SQL：select o.season as `季节`, round(sum(o.amount), 2) as `销售额` from purchases o group by o.season order by `销售额` desc limit 1
+
+                问题：库存低于50的商品有哪些
+                SQL：select product_id as `商品ID`, item_name as `商品`, category as `品类`, stock as `库存`, price as `售价` from products where stock < 50 order by stock asc
+
+                问题：销售额最低的5个商品
+                SQL：select p.product_id as `商品ID`, p.category as `品类`, p.item_name as `商品`, p.color as `颜色`, p.size as `尺码`, count(o.purchase_id) as `订单数`, coalesce(round(sum(o.amount), 2), 0) as `销售额` from products p left join purchases o on p.product_id = o.product_id group by p.product_id, p.item_name, p.category, p.size, p.color order by coalesce(sum(o.amount), 0) asc limit 5
+
+                问题：%s
+                SQL：
                 """.formatted(question);
-        return cleanSql(model.chat(prompt));
+        return cleanSql(chatModel.chat(prompt));
     }
 
     private String fallbackSql(String question) {
-        String q = question == null ? "" : question.toLowerCase(Locale.ROOT);
+        String q = question.toLowerCase(Locale.ROOT);
         if (containsAny(q, "category", "类别", "品类", "商品类型")) {
-            String order;
-            if (containsAny(q, "评分", "评价", "review", "口碑")) {
-                order = isWorstQuestion(q) ? "5 asc, 2 desc" : "5 desc, 2 desc";
-            } else {
-                order = isWorstQuestion(q) ? "3 asc, 2 asc" : "3 desc, 2 desc";
-            }
+            String order = isWorstQuestion(q) ? "3 asc, 2 asc" : "3 desc, 2 desc";
             return """
                     select p.category as "品类", count(*) as "订单数", round(sum(o.amount), 2) as "销售额",
                            round(avg(o.amount), 2) as "平均客单价", round(avg(o.review_rating), 2) as "平均评分"
@@ -89,44 +136,16 @@ public class Text2SqlService {
                     """.formatted(order);
         }
         if (isProductQuestion(q) && isWorstQuestion(q) && containsAny(q, "评分", "评价", "review")) {
-            return """
-                    select p.item_name as "商品", p.category as "品类", count(*) as "订单数",
-                           round(sum(o.amount), 2) as "销售额", round(avg(o.review_rating), 2) as "平均评分"
-                    from purchases o join products p on o.product_id = p.product_id
-                    group by p.item_name, p.category
-                    order by 5 asc, 3 desc
-                    limit 10
-                    """;
+            return bottomProductsSql(extractLimit(question, 10));
         }
         if (isProductQuestion(q) && isBestQuestion(q) && containsAny(q, "评分", "评价", "review", "口碑")) {
-            return """
-                    select p.item_name as "商品", p.category as "品类", count(*) as "订单数",
-                           round(sum(o.amount), 2) as "销售额", round(avg(o.review_rating), 2) as "平均评分"
-                    from purchases o join products p on o.product_id = p.product_id
-                    group by p.item_name, p.category
-                    order by 5 desc, 3 desc
-                    limit 10
-                    """;
+            return topProductsSql("5 desc, 3 desc");
         }
         if (isProductQuestion(q) && isWorstQuestion(q)) {
-            return """
-                    select p.item_name as "商品", p.category as "品类", count(*) as "订单数",
-                           round(sum(o.amount), 2) as "销售额", round(avg(o.review_rating), 2) as "平均评分"
-                    from purchases o join products p on o.product_id = p.product_id
-                    group by p.item_name, p.category
-                    order by 4 asc, 3 asc
-                    limit 10
-                    """;
+            return bottomProductsSql(extractLimit(question, 10));
         }
         if (isProductQuestion(q)) {
-            return """
-                    select p.item_name as "商品", p.category as "品类", count(*) as "订单数",
-                           round(sum(o.amount), 2) as "销售额", round(avg(o.review_rating), 2) as "平均评分"
-                    from purchases o join products p on o.product_id = p.product_id
-                    group by p.item_name, p.category
-                    order by 4 desc, 3 desc
-                    limit 10
-                    """;
+            return topProductsSql("4 desc, 3 desc");
         }
         if (containsAny(q, "season", "季节", "季度")) {
             String order = isWorstQuestion(q) ? "3 asc, 2 asc" : "3 desc, 2 desc";
@@ -249,6 +268,56 @@ public class Text2SqlService {
                 join products p on o.product_id = p.product_id
                 order by o.purchase_id limit 20
                 """;
+    }
+
+    private String topProductsSql(String order) {
+        return """
+                select p.product_id as "商品ID", p.category as "品类", p.item_name as "商品", p.color as "颜色", p.size as "尺码",
+                       count(o.purchase_id) as "订单数",
+                       round(sum(o.amount), 2) as "销售额", round(avg(o.review_rating), 2) as "平均评分"
+                from purchases o join products p on o.product_id = p.product_id
+                group by p.product_id, p.item_name, p.category, p.size, p.color
+                order by %s
+                limit 10
+                """.formatted(order);
+    }
+
+    /** 销售额最低：以 products 为主表左连接，零销售商品销售额计为 0。 */
+    private String bottomProductsSql(int limit) {
+        return """
+                select p.product_id as "商品ID", p.category as "品类", p.item_name as "商品", p.color as "颜色", p.size as "尺码",
+                       count(o.purchase_id) as "订单数",
+                       coalesce(round(sum(o.amount), 2), 0) as "销售额",
+                       coalesce(round(avg(o.review_rating), 2), 0) as "平均评分"
+                from products p
+                left join purchases o on p.product_id = o.product_id
+                group by p.product_id, p.item_name, p.category, p.size, p.color
+                order by coalesce(sum(o.amount), 0) asc, count(o.purchase_id) asc
+                limit %d
+                """.formatted(limit);
+    }
+
+    private int extractLimit(String question, int defaultLimit) {
+        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("(\\d+)\\s*个").matcher(question);
+        if (matcher.find()) {
+            return Math.min(50, Math.max(1, Integer.parseInt(matcher.group(1))));
+        }
+        return defaultLimit;
+    }
+
+    private String buildExplanation(String question, int rowCount) {
+        String q = question.toLowerCase(Locale.ROOT);
+        if (rowCount == 0) {
+            return "查询执行成功，但没有返回数据。";
+        }
+        String base = "已根据自然语言问题生成只读查询，并返回 " + rowCount + " 行结果。";
+        if (isProductQuestion(q)) {
+            base += " 说明：订单数为购买笔数（与商品管理「销量」一致），销售额为成交金额合计（美元）。";
+        }
+        if (isProductQuestion(q) && isWorstQuestion(q)) {
+            base += " 无购买记录的商品销售额计为 0。";
+        }
+        return base;
     }
 
     private void validateSelect(String sql) {
